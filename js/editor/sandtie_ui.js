@@ -2778,7 +2778,8 @@ function createSandTieCore(node, {
                     flavors,
                     locked_dials: flavors.locked_dials || {},
                     aspect: getAspect(),
-                    ref_plan: readRefPlanText(),
+                    ref_plan: getRefPlan?.() || "",
+                    voice_files: getVoiceFiles?.() || [],
                     use_llm: true,
                 }),
             });
