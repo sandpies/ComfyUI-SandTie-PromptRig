@@ -53,7 +53,7 @@ def build_system_prompt(
             out.append("- **Ref2VA JSON Structure (~2,200–3,200 chars total, crisp & scannable):** Fill `subject_definitions` (static identities, no cross-subject positions, no emojis/`Anchor:`), concise `summary` (1–2 sentences), `retention_analysis`, `shots[]` (`opening_camera` without `[Shot N]` + chronological `beats[]` without `At MM:SS` prefixes), `overall_soundscape`, and `non_diegetic_music`.")
         else:
             out.append("- **Ref2VA Fields (exact order, ~2,200–3,200 chars total, crisp & scannable):** `subject_definitions:`, `summary:`, `retention_analysis:`, `detailed_description:`, `overall_soundscape:`, `non_diegetic_music:`.")
-        out.append("- **Reference Binding & Brevity:** Use ONLY the exact `<Picture N>`, `<Subject N>`, and `<Audio N>` labels listed below; keep `<Subject N>` whitespace-separated (`<Subject 1> Name` or `the shoulder of <Subject 1>`, zero `<Subject N>'s`). Do NOT repeat long `subject_definitions:` bios verbatim inside `[Shot 1]`—use `<Subject 1> Name` plus 3–5 concrete cue words (`silver-white hair, red glasses`), and keep setting+lighting in `[Shot 1]` to 1 compact sentence.")
+        out.append("- **Reference Binding & Brevity (Anti-Frame-0-Bleed):** Use ONLY the exact `<Picture N>`, `<Subject N>`, and `<Audio N>` labels listed below; keep `<Subject N>` whitespace-separated (`<Subject 1> Name` or `the shoulder of <Subject 1>`, zero `<Subject N>'s`). Keep `subject_definitions:` concise (`<Subject N> is Name, the <ethnicity/role> in <Picture N>...`) with ZERO reference-sheet/portrait container words (`character reference sheet`, `turnaround sheet`, `portrait`) and ZERO copied wardrobe when overridden. Do NOT repeat portrait-face bios (`cheeks`, `blush`, `bangs`, `glasses`, `lips`, `jawline`, `facial pores`) across `retention_analysis:` or `[Shot 1]`, especially when a subject faces away or is out-of-frame POV—repeated front-face tokens cause H3 to flash `<Picture 1>` on frame 0 before cutting into the scene. Open `detailed_description:` with the setting/lighting before `[Shot 1]` and keep `<Subject 1> Name` in `[Shot 1]` to 3–5 concrete cues.")
     else:
         if use_structured_schema:
             out.append("- **T2VA JSON Structure (<7,000 chars total):** Fill `shots[]` (`opening_camera` without `[Shot N]` + chronological `beats[]`), `overall_soundscape`, and `non_diegetic_music`.")
@@ -97,7 +97,10 @@ def build_system_prompt(
             + nat_rule
         )
     if llm_stage != "plan":
-        out.append("- **Audio Fields:** Keep `overall_soundscape:` strictly diegetic foley/air (`N/A` on pure-music clips) and `non_diegetic_music:` strictly music prose (`N/A` if diegetic-only), comma-separated without semicolons.")
+        out.append(
+            "- **Audio Fields & Anti-Clop Foley:** Keep `overall_soundscape:` strictly diegetic foley/air (`N/A` on pure-music clips) and `non_diegetic_music:` strictly music prose (`N/A` if diegetic-only), comma-separated without semicolons. "
+            "Never write bare `footsteps` or `footfalls` in `overall_soundscape:` (H3 defaults bare footsteps to hard-heel clop-clops even barefoot); name the exact sole+surface texture (`soft muffled bare-skin padding` for barefoot/socks, `soft muffled rubber-sole scuffs` for sneakers, `dull heavy rubber-tread thuds` for boots, `crisp hard-heel clicks` ONLY for heels/leather dress shoes) and omit step foley on carpet, beds, or upper-body shots."
+        )
     out.append("- **Output:** Reply with ONLY valid JSON matching the exact schema/format requested at the end of the user turn.")
     return "\n".join(out)
 
@@ -291,12 +294,13 @@ def build_flavor_facts(
         )
     _ward_opts_id = _cat.resolve_dial_opts("wardrobe", flavors.get("wardrobe"))
     _ward_snip = _fin.sanitize_additive_rule(_ward_opts_id[0].get("rule") or "") if _ward_opts_id else ""
+    pov_prelim = _dir.resolve_pov_mode(brief, flavors=flavors, plan=plan) in ("male", "female", "on")
     for s_n in sorted((lab.get("subjects") or {}).keys()):
         s_meta = (lab.get("subjects") or {}).get(s_n) or {}
         cname = s_meta.get("char_name") or s_meta.get("name") or ""
         cname_str = f" {cname}" if cname else ""
         for sp in [p for p in (lab.get("pictures") or []) if p.get("subject") == s_n]:
-            s_desc = str(sp.get("desc") or "").strip()
+            s_desc = _refs.clean_subject_scan_desc(str(sp.get("desc") or "").strip())
             s_desc_id = s_desc.replace(_ward_snip, "").strip() if (_ward_snip and _ward_snip in s_desc) else s_desc
             if style_xfer:
                 s_desc_id = _dir.strip_source_medium_words(s_desc_id, style_xfer)
@@ -305,14 +309,15 @@ def build_flavor_facts(
             if style_xfer:
                 full_anchor = _dir.strip_source_medium_words(full_anchor, style_xfer)
             if eth:
-                if s_n == 1 and rear_prelim and not mirror_prelim:
+                if (s_n == 1 and rear_prelim and not mirror_prelim) or (s_n == 2 and pov_prelim):
                     eth_r = _refs.strip_front_facial_features_for_rear(eth)
                     rear_anchor = _refs.strip_front_facial_features_for_rear(full_anchor) if full_anchor else eth_r
                     extra_rear = f" (rear hair/build: `{rear_anchor}`)" if (rear_anchor and rear_anchor.lower() != eth_r.lower()) else ""
                     poss_p, _, _ = _infer_subject_pronouns(s_n, lab=lab, brief=brief, flavors=flavors)
+                    view_lbl = "POV out-of-frame head" if (s_n == 2 and pov_prelim) else "rear view"
                     facts.append(
                         f"CHARACTER IDENTITY LOCK (<Subject {s_n}>{cname_str} in {sp['label']}): "
-                        f"Name as `{eth}` in `subject_definitions:`, `summary:`, `retention_analysis:`{extra_rear}; in `[Shot 1]` (rear view) write `{eth_r}` only, keeping {poss_p} face away from camera."
+                        f"Name concisely as `{eth_r}` in `subject_definitions:`, `summary:`, `retention_analysis:`{extra_rear}; in `[Shot 1]` ({view_lbl}) write `{eth_r}` only, omitting front-face details (cheeks, blush, bangs, glasses, lips, jawline) so H3 does not flash `<Picture {sp['n']}>` on frame 0."
                     )
                 elif style_xfer:
                     extra_anchor = f" — keep face/marks/build/hair likeness (`{full_anchor}`) re-rendered in {style_xfer['label']}" if (full_anchor and full_anchor.lower() != eth.lower()) else f" re-rendered in {style_xfer['label']}"
@@ -345,8 +350,34 @@ def build_flavor_facts(
     place_id = place_opt["id"] if place_opt else ""
 
     has_bg_plate = False
+    has_separate_cast = any(p.get("subject") is not None and not p.get("is_storyboard") for p in (lab.get("pictures") or []))
+    sb_one_take = str(flavors.get("shot_mode") or "").strip().lower() in ("one_take", "single_take", "1-take")
     for sp in lab.get("pictures") or []:
-        if sp.get("subject") is None and not _refs.is_studio_backdrop_text(sp.get("desc") or ""):
+        if sp.get("is_storyboard"):
+            cast_rule = (
+                f"Use the dedicated `<Subject 1>` reference for facial/character identity while {sp['label']} supplies the chronological shot progression, poses, angles, and lighting."
+                if has_separate_cast
+                else f"Solo Storyboard Mode: {sp['label']} supplies BOTH `<Subject 1>`'s identity/wardrobe AND the shared setting, lighting, and chronological panel progression in a single pass."
+            )
+            pace_rule = (
+                "Continuous Gimbal One-Take (FULL-SPEED KINETIC CHOREOGRAPHY — ZERO MODEL GUESSING): "
+                "1) READ THE SHEET'S DIRECTION FIRST: Inspect every panel left-to-right, top-to-bottom to grasp where the story/choreography is heading (spatial travel, escalating energy/intimacy, exact landmarks, lighting, wardrobe, and expression arc). "
+                "2) CHOREOGRAPH EVERY IN-BETWEEN TRANSITION EXPLICITLY: Write ONE unbroken `[Shot 1]` starting mid-motion at 00:00.000, subdividing EVERY panel window into concrete ~1.5-2.0s sub-beats (launch/buildup driving INTO the panel's keyframe + crisp physical follow-through, weight transfer, and camera pivot propelling directly INTO the next panel's angle and pose). Never jump between poses or leave the video model to guess how limbs or camera move in between. "
+                "3) CONTINUOUS PHYSICAL CAMERA TRAVEL (ZERO TELEPORTS OR HARD CUTS): The camera is ONE single physical Steadicam lens moving uninterrupted through 3D space. "
+                "NEVER write 'camera snaps to', 'cuts to', 'jumps to', or teleport from close-up to wide or rear to front. "
+                "Every distance or angle shift MUST describe the continuous physical lens path bridging the two framings (e.g. 'gimbal glides smoothly forward from waist-up into tight close-up', 'camera pulls swiftly backward and cranes smoothly down to knee height while tilting into a Dutch angle', 'gimbal orbits 180 degrees around his shoulder as he pivots back toward the lens'). "
+                "4) SCRIBE-GRADE PHYSICAL DETAIL: Specify exact left/right foot plants, knee bends, hip/shoulder rotations, arm trajectories, cloth/hair inertia, gaze shifts, and light reflections at full real-world speed — ZERO static holds, ZERO 'frozen mid-motion', ZERO 'holds the pose', ZERO vague filler ('explosive energy', 'bridging hero poses')."
+                if sb_one_take
+                else "Multi-Shot Storyboard Montage (FULL-SPEED KINETIC CHOREOGRAPHY — ZERO MODEL GUESSING): "
+                "1) READ THE SHEET'S DIRECTION FIRST: Inspect every panel left-to-right, top-to-bottom to extract the escalating narrative/choreography arc, shared lighting, set landmarks, and wardrobe. "
+                "2) EXPLICIT SHOT-BY-SHOT CHOREOGRAPHY: Cut cleanly across timed `[Shot 1]..[Shot N]` matching each panel's framing and lens distance, opening EVERY shot mid-motion at frame 0 with concrete left/right limb trajectories, weight transfers, recoil, cloth/hair inertia, gaze/expression shifts, and active camera motion — never leave the model to guess what happens inside a shot, and ZERO static holds or 'frozen' poses."
+            )
+            facts.append(
+                f"STORYBOARD SHEET MODE ({sp['label']} = @{sp.get('tag') or 'storyboard'}): {cast_rule} {pace_rule} "
+                f"In `subject_definitions:`, define `<Subject 1>` strictly as the live-action person (appearance and outfit only, never grid/panel metadata) and define {sp['label']} concisely as the sequential visual storyboard rendered strictly as full-bleed edge-to-edge single-camera live-action cinema. "
+                f"Always populate `overall_soundscape:` with grounded physical foley (footwear-matched step texture like soft rubber-sole scuffs, muted bare-skin padding, or wet-pavement splashes, cloth snap/rustle, breathing, ambient environment) synced to the motion."
+            )
+        elif sp.get("subject") is None and not _refs.is_studio_backdrop_text(sp.get("desc") or ""):
             has_bg_plate = True
             if not place_opt:
                 facts.append(
@@ -497,6 +528,66 @@ def build_flavor_facts(
             facts.append("MULTI-STYLE SEQUENCE: " + " -> ".join(f"{o['label']} ({', '.join(ts for _, ts in bl)}): {_fin.sanitize_additive_rule(o.get('rule',''))}" for o, bl in alloc))
         else:
             facts.append("VISUAL STYLE: " + " + ".join(_fin.sanitize_additive_rule(o.get("rule") or o["label"]) for o in style_opts))
+        _kinetic_exec = {
+            "style_kinetic_editorial_typography_reel": (
+                "KINETIC EDITORIAL TYPOGRAPHY EXECUTION (ALL SHOTS — NEVER STOP AFTER SHOT 1): "
+                "1) DISTRIBUTE EVENLY ACROSS EVERY `[Shot 1]..[Shot N]`: Spread the user's requested poses, angles, AND quoted text titles EVENLY across ALL shots from `[Shot 1]` through the final `[Shot N]` "
+                "(e.g. for 4 shots with 4 poses/phrases: Pose 1 + Title 1 in `[Shot 1]`, Pose 2 + Title 2 in `[Shot 2]`, Pose 3 + Title 3 in `[Shot 3]`, Pose 4 + Title 4 in `[Shot 4]` — NEVER cram all poses or all text into `[Shot 1]` and leave later shots plain). "
+                "2) FOREGROUND READABLE TYPOGRAPHY BY DEFAULT: Place giant bold condensed sans-serif quoted text cleanly in the READABLE FOREGROUND across the frame (unless `<scene_brief>` explicitly asks for behind-subject text). "
+                "3) VARIED GRAPHIC-EDIT HITS IN EVERY SHOT: Give EVERY shot `[Shot 1]..[Shot N]` its own distinct kinetic graphic-editing flourish — mixing creatively across three-row horizontal black/crimson/black stacked close-up triptychs, crimson scanline double-exposure ghost trails, pure jet-black strobe cutout flashes, magazine poster video insets, monochrome xerox halftone strobe hits, vertical mirror-slice split panels, RGB chromatic split pulses, forced-perspective lens reaches, and 35mm film-burn title cards (prioritizing any specific FX dials the user picked). "
+                "4) Respect any user-specified backdrop/palette in `<scene_brief>` (e.g. bright white flash studio) while keeping high-contrast editorial graphic energy across 100% of the runtime."
+            ),
+            "style_optical_mask_whip_pan": (
+                "OPTICAL MASK & WHIP-PAN EXECUTION (ALL SHOTS): Keep the matte-black binocular eyepiece vignette and crisp thin red left/right HUD telemetry persistently framing EVERY shot `[Shot 1]..[Shot N]` from frame 0 to the final frame. "
+                "Distribute the user's beats evenly across all shots, bridging each shift via fast horizontal whip-pan motion blur paired with crisp mechanical lens focus clicks in `overall_soundscape:`, embedding diegetic signage and lens-reflection typography directly into the live scene."
+            ),
+            "style_print_to_3d_popup_card": (
+                "PRINT-TO-3D POP-OUT EXECUTION (FULL CLIP): Stage on pure matte black as one continuous kinetic reveal spanning the full duration — open with a rolled graphic poster unfurling flat into a die-cut blister hang-tag card with giant bold red backdrop lettering, "
+                "then animate the stylized 3D subject physically breaking forward out past the 2D card border with a dramatic forced-perspective reach toward the lens and subtle floating shadow depth through the closing frame."
+            ),
+            "style_interactive_ui_to_world": (
+                "INTERACTIVE UI-TO-WORLD EXECUTION (ALL SHOTS): Open inside a crisp live arcade/app menu screen as an animated pointer cursor hovers and clicks theme toggles or loadout slots with tactile UI clicks in `overall_soundscape:`, "
+                "then trigger a beat-synced spotlight loading bar that expands directly into a continuous 3D third-person live world complete with persistent corner minimap and clean HUD telemetry across all remaining shots."
+            ),
+            "style_game_arcade_fighter_vs": (
+                "ARCADE FIGHTER VS-TO-ARENA EXECUTION (1-TAKE OR CONTINUOUS FLOW): "
+                "1) Open inside a neon fighting-game character-select screen ('SELECT YOUR FIGHTER') with animated P1 cyan and P2 crimson cursors locking in the cast with rising stat bars and a crackling 'VS' splash banner. "
+                "2) Sweep through a rapid loading bar directly into side-view 3D arena combat with top P1/P2 health bars, '99' timer, bottom super meters, hit-combo popups, comic hit-sparks, and draining health chunks. "
+                "3) Climax with a glowing 'SUPER MAX!' finisher into a slow-orbit impact freeze and bold golden 'K.O.!' banner, backed by tactile arcade menu clicks, hit impacts, and a K.O. gong in `overall_soundscape:`."
+            ),
+            "style_game_spyro_collectathon_3d": (
+                "RETRO 3D FANTASY COLLECTATHON EXECUTION: "
+                "1) Open on a lush twilight floating-island 3D title screen with beveled golden adventure logo and floating stone menu buttons clicked by a sparkling golden cursor. "
+                "2) Leap straight through a swirling turquoise-and-gold stone realm portal into live third-person 3D platformer gameplay framed by a top-left gem counter, top-right life icon, and bottom-left compass minimap. "
+                "3) Stage joyful collectathon action — smashing wooden gem chests with magnetic rainbow gem pickups, launching off spiral whirlwind pads, gliding across floating-island chasms, hitting a glowing cyan Supercharge Arrow Ramp, and finishing on a golden 'REALM CLEARED' banner with musical harp/gem chimes in `overall_soundscape:`."
+            ),
+            "style_game_gta_openworld_heist": (
+                "GTA OPEN-WORLD HEIST EXECUTION: "
+                "1) Open inside a sleek dark translucent heist lobby screen over a golden-hour palm-lined coastal avenue as a crisp white cursor clicks '[LAUNCH MISSION]'. "
+                "2) Plunge downward through the iconic three-step aerial satellite sky-zoom straight behind `<Subject 1>`'s shoulders into live third-person open-world gameplay with a bottom-left rectangular GPS minimap (yellow route line + health/armor bars), top-right green cash readout, and flashing wanted stars. "
+                "3) Include a translucent bottom-right character-switch wheel whip-swooping to `<Subject 2>` (when 2+ cast exist) ALREADY seated behind the steering wheel of an open-top convertible muscle car so ONLY `<Subject 1>` vaults cleanly into the empty right-hand passenger seat (never both opening doors simultaneously, which causes body cloning), then glide behind the rear bumper into a roaring high-speed sunset drift past police cruisers and a bold golden 'MISSION PASSED' banner with console clicks, sky-zoom booms, V8 roar, and sirens in `overall_soundscape:`."
+            ),
+            "style_game_split_fiction_coop": (
+                "SPLIT-FICTION CO-OP SPLIT-SCREEN 3DCG EXECUTION: "
+                "1) Render the cast in crisp Unreal-Engine-5 stylized 3DCG inside a dual-world split lobby divided by a glowing cyan-and-gold vertical seam as synced P1 cyan and P2 gold cursors click '[START CHAPTER]'. "
+                "2) Transition into live third-person vertical split-screen co-op gameplay — left screen in a neon cyan cyber-sci-fi world (`<Subject 1>`), right screen in a sunlit golden-violet fantasy world (`<Subject 2>`) — with corner ability HUD badges and cross-screen puzzle switches where one player's action opens a bridge or portal on the other player's screen. "
+                "3) Climax by having both heroes sprint into the glowing center seam, shattering the vertical divider in cyan-and-gold sparks into ONE unified full-screen co-op leap and mid-air high-five with 'CO-OP SYNC · 100%' HUD."
+            ),
+        }
+        for _so in style_opts:
+            _sid = str(_so.get("id") or "")
+            _kdir = _kinetic_exec.get(_sid)
+            if _kdir:
+                facts.append(_kdir)
+            elif _sid.startswith("style_game_"):
+                facts.append(
+                    "INTERACTIVE GAME UI-TO-GAMEPLAY EXECUTION (15-20s CONTINUOUS FLOW): "
+                    "1) MENU OPENING (0-4s): Open inside the exact live title, lobby, character-select, or inventory UI described in `VISUAL STYLE:` with an animated cursor hovering and clicking to equip/launch. "
+                    "2) SIGNATURE TRANSITION (4-6.5s): Sweep seamlessly through the genre's iconic loading bar, portal, fog-gate, sky-drop, or card reveal directly into live gameplay (never hard-cut abruptly). "
+                    "3) AUTHENTIC PERSISTENT HUD & ACTION (6.5-17s): Keep crisp genre-accurate HUD overlays (minimap, health/stamina/mana/ammo bars, combo/score/rank counters, or split-screen) locked cleanly to frame edges while choreographing full-speed iconic gameplay action for `<Subject 1>` (and `<Subject 2>` when present). "
+                    "4) ZERO SIMULTANEOUS BOARDING OR TELEPORTS: When using a vehicle, kart, mount, or drop-pod with 2+ characters, keep the driver/pilot already anchored in their seat so at most ONE character boards per beat (never two people entering opposite doors at the same time — that causes subject cloning), and bridge every angle shift with continuous camera motion. "
+                    "5) VICTORY SPLASH (17-20s): Finish on the genre's bold triumphant completion banner with synced tactile UI clicks, chimes, and gameplay foley in `overall_soundscape:`."
+                )
     if col_opts:
         facts.append("COLOUR GRADE: " + " + ".join(_fin.sanitize_additive_rule(o.get("rule") or o["label"]) for o in col_opts))
     if era_opts:
@@ -648,7 +739,22 @@ def build_flavor_facts(
 
     if is_pov:
         pov_lbl = "Male first-person POV" if pov_val == "male" else ("Female first-person POV" if pov_val == "female" else "First-person POV")
-        facts.append(f"FIRST-PERSON POV CAMERA ({pov_lbl}): Write strictly from `my` / `I` eye-level perspective looking at the partner; keep my own head/face out of frame.")
+        s2_pics = [p["label"] for p in (lab.get("pictures") or []) if p.get("subject") == 2]
+        s2_pic_note = (
+            f" Note: `<Subject 2>`'s {s2_pics[0]} is ONLY a skin-tone/build reference for my unseen body—NEVER render `<Subject 2>` as a visible second person or head in frame."
+            if s2_pics
+            else ""
+        )
+        gaze_note = (
+            " When facing me, lock direct-into-lens interactive eye contact and close-to-lens proximity with smooth, unbroken eye-level pitch tilts (eyes -> hands/body -> back to eyes)."
+            if (not rear_scene or mirror_scene)
+            else ""
+        )
+        facts.append(
+            f"TRUE-POV OPTICAL GRAMMAR ({pov_lbl}): Shoot on a wide 24-28mm subjective eye-level lens with subtle natural human breathing head-bob and pitch (never a robotic static-locked tripod). "
+            f"Write strictly from `my` / `I` eye-level perspective looking directly ahead at `<Subject 1>` centered in front of the lens; NEVER place `<Subject 1>` screen-left and `<Subject 2>` screen-right. "
+            f"Anchor my foreshortened forearms and hands strictly entering upward from the lower-left (7 o'clock) and lower-right (5 o'clock) bottom frame border extending forward away from the lens (zero side-wall floating arms).{gaze_note}{s2_pic_note}"
+        )
 
     has_user_brief = bool(str(brief or "").strip())
     if has_user_brief:
@@ -1041,7 +1147,7 @@ def build_cpu_tie_block(
         else:
             snd = "Soft, narrowband quiet indoor room air and gentle stillness."
     elif sm_cpu == "foley":
-        snd = ", ".join(_fin.sanitize_additive_rule(o.get("rule") or "") for o in amb_opts if o.get("rule")) or "Crisp physical movement foley, natural footfalls, fabric motion, and spatial room acoustics."
+        snd = ", ".join(_fin.sanitize_additive_rule(o.get("rule") or "") for o in amb_opts if o.get("rule")) or "Crisp physical movement foley, soft fabric motion, grounded contact acoustics, and spatial room tone."
     else:
         snd = ", ".join(_fin.sanitize_additive_rule(o.get("rule") or "") for o in amb_opts if o.get("rule")) or "Natural quiet room tone and tactile contact foley."
     mus = "N/A" if (str(flavors.get("music") or "").strip().lower() == "none" or "none" in raw_music or not music_opts) else (", ".join(_fin.sanitize_additive_rule(o.get("rule") or "") for o in music_opts if o.get("rule")) or "N/A")
