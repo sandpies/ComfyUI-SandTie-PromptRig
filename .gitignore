@@ -1,2 +1,5 @@
 __pycache__/
 *.pyc
+htc_llm.json
+htc_secrets.json
+htc_own_server.json

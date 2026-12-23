@@ -451,7 +451,7 @@ def register_extra_routes(instance, web) -> None:
                 "backend": conn.get("backend") or "lmstudio",
                 "backend_label": _llm.backend_spec(conn.get("backend"))["label"],
                 "model_optional": bool(_llm.backend_spec(conn.get("backend"))["model_optional"]),
-                "backends": [{"id": k, "label": v["label"], "program": k in dict(_llm.SERVER_EXES)} for k, v in _llm.BACKENDS.items()],
+                "backends": [{"id": k, "label": v["label"], "program": k in dict(_llm.SERVER_EXES)} for k, v in _llm.BACKENDS.items() if v.get("local_vram", True)],  # online ones need a key box this pack does not have
                 "server_paths": {
                     name: {
                         "exe": str((conn.get("servers") or {}).get(name, {}).get("exe") or ""),

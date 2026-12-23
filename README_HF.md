@@ -27,6 +27,17 @@ tags:
 
 ---
 
+## New in 1.3.0
+
+Synced with [Hand Tie Clips 5.0](https://github.com/sandpies/ComfyUI-Hand-Tie-Clips).
+
+- **More local writers to pick from:** Ollama, vLLM / SGLang, llama.cpp and your own basalt server, next to LM Studio, nInfer and basalt.
+- **Your render keeps the graphics card.** A writer on the same card is not loaded in the middle of a render.
+- **Your own basalt server is never closed.** It is only asked to unload.
+
+<img src="./assets/v5-release-notes.png" width="620" alt="V5.0 release notes: rewrote everything, added a bunch of stuff, should work, don't ask questions i'm dumb, also i'm on holiday for a week. Sandpies™ — Enterprise-grade software, questionable customer service.">
+
+---
 ## Why This Exists
 
 MiniMax H3 wants strict **six-field prompts** (`subject_definitions:`, `summary:`, `retention_analysis:`, `detailed_description:`, `overall_soundscape:`, `non_diegetic_music:`), clean `<Picture N>` / `<Subject N>` / `<Audio N>` binding, zero negations outside `<d>` dialogue tags, and exact `MM:SS.mmm` beat pacing. Writing those by hand—or juggling `LoadImage` chains across every new workflow—kills flow.
